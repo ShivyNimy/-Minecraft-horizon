@@ -49,6 +49,10 @@ to players. Players still prepare their own copy from their official launcher (`
   tables and `BlockStateData`) is not committed: the game reads what `horizon-prepare` exports from the user's own
   jar, so it follows a new version by itself as long as the exporters still compile and the formats still parse.
 
+  Two of those generators are checked in the parity workflow: `gen_version_consts.py --check` and
+  `generate_packet_ids.py --check` write nothing and fail when the committed file differs from what the pinned jar
+  and its reports say.
+
 - **The proof.** ~300 harnesses (`tools/test_*_parity.py`) each compare a Rust probe with a Java oracle that calls
   vanilla's own classes; `tools/parity.py` runs them and records each one's dependencies.
 
