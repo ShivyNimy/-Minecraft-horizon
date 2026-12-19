@@ -4,11 +4,21 @@ packets report (`java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar
 
 Packet ids are protocol facts (the order packets are registered in each
 connection state); the report is the authoritative source for them.
+
+  generate_packet_ids.py [--report PATH] [--out PATH] [--check]
+
+--check writes nothing and exits 1 when the committed file differs from what the report says.
+Either way the text is laid out by rustfmt first, which is the layout the repository holds
+(tools/port_regen.py formats this generator's output too), so a check compares like with like.
 """
 
 import argparse
 import json
 from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
 
 try:
     from . import lab
@@ -27,12 +37,9 @@ def const_name(name):
     return rest.replace("/", "_").upper()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", type=Path, default=ROOT / ".local/datagen/out/reports/packets.json")
-    parser.add_argument("--out", type=Path, default=ROOT / "crates/horizon-protocol/src/ids.rs")
-    args = parser.parse_args()
-    report = json.loads(args.report.read_text())
+def render(report_path):
+    """The `ids.rs` text the packets report at report_path describes."""
+    report = json.loads(report_path.read_text())
     info = lab.version_info()
     lines = [
         f"//! Packet ids per connection state and direction for protocol {info['protocol_version']} ({info['name']}).",
@@ -72,8 +79,37 @@ def main():
     lines.append("    };")
     lines.append("    usize::try_from(id).ok().and_then(|i| names.get(i)).copied()")
     lines.append("}")
-    args.out.write_text("\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
+
+
+def format_rust(text):
+    """`text` as rustfmt lays it out: what the checked-in file holds, since tools/port_regen.py formats it."""
+    rustfmt = shutil.which("rustfmt")
+    if not rustfmt:
+        raise SystemExit("rustfmt is not installed: it lays out the generated file (tools/port_regen.py does the same)")
+    with tempfile.TemporaryDirectory(prefix="horizon-packet-ids-") as folder:
+        path = Path(folder) / "ids.rs"
+        path.write_text(text)
+        subprocess.run([rustfmt, "--edition", "2024", str(path)], check=True, stdout=subprocess.DEVNULL)
+        return path.read_text()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--report", type=Path, default=ROOT / ".local/datagen/out/reports/packets.json")
+    parser.add_argument("--out", type=Path, default=ROOT / "crates/horizon-protocol/src/ids.rs")
+    parser.add_argument("--check", action="store_true", help="exit 1 if --out differs instead of writing it")
+    args = parser.parse_args(argv)
+    text = format_rust(render(args.report))
+    if args.check:
+        if not args.out.exists() or args.out.read_text() != text:
+            print(f"{args.out} does not match {args.report}; run tools/generate_packet_ids.py", file=sys.stderr)
+            return 1
+        return 0
+    args.out.write_text(text)
+    print(f"wrote {args.out}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
